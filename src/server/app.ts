@@ -69,6 +69,13 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
     return resultado;
   }
 
+  // TEMPORAL: diagnóstico del proxy de Render. Se borra después de verificar.
+  app.get('/api/diag-proxy', async (request) => ({
+    ip: request.ip,
+    xff: request.headers['x-forwarded-for'] ?? null,
+    socket: request.socket.remoteAddress,
+  }));
+
   app.get('/api/salud', async () => {
     await pool.query('select 1');
     return { ok: true };
