@@ -2,6 +2,8 @@ export interface Config {
   databaseUrl: string;
   apiKey: string;
   port: number;
+  /** Cantidad de proxies delante del servidor (Render: 1). 0 = ninguno. */
+  trustProxy: number;
 }
 
 type Entorno = Record<string, string | undefined>;
@@ -17,5 +19,6 @@ export function cargarConfig(env: Entorno = process.env): Config {
     databaseUrl: requerida(env, 'DATABASE_URL'),
     apiKey: requerida(env, 'API_KEY'),
     port: Number(env.PORT ?? 3000),
+    trustProxy: Number(env.TRUST_PROXY ?? 0),
   };
 }

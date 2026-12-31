@@ -22,6 +22,8 @@ interface Dependencias {
   rutaPanel?: string;
 }
 
+const MAX_PRODUCTOS = 50;
+
 const cuerpoUid = {
   type: 'object',
   required: ['uid'],
@@ -38,7 +40,13 @@ function claveValida(recibida: unknown, esperada: string): boolean {
 export async function construirApp(deps: Dependencias): Promise<FastifyInstance> {
   const { pool, config, bus } = deps;
   const procesar = deps.procesador ?? crearProcesador(pool);
-  const app = Fastify({ logger: process.env.NODE_ENV === 'production' });
+  // Con trustProxy, request.ip es la IP real del visitante y no la del proxy de Render,
+  // así cada visitante tiene su propio cupo en los límites por minuto.
+  const app = Fastify({
+    logger: process.env.NODE_ENV === 'production',
+    // Confía solo en los últimos N saltos: el X-Forwarded-For que inventa el cliente queda afuera.
+    trustProxy: (_direccion: string, salto: number) => salto < config.trustProxy,
+  });
   const conexionesSse = new Set<ServerResponse>();
 
   await app.register(rateLimit, { global: false });
@@ -93,7 +101,12 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
         },
       },
     },
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   }, async (request, reply) => {
+    const { rows } = await pool.query<{ total: number }>('select count(*)::int as total from productos');
+    if (rows[0]!.total >= MAX_PRODUCTOS) {
+      return reply.code(409).send({ error: `La demo ya tiene ${MAX_PRODUCTOS} productos. Reiníciala para crear otros.` });
+    }
     const { nombre, sku, uidEtiqueta } = request.body;
     const producto = await crearProducto(pool, {
       nombre: nombre.trim(), sku: sku.trim().toUpperCase(), uidEtiqueta: normalizarUid(uidEtiqueta),
@@ -114,6 +127,7 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
     schema: {
       body: { type: 'object', required: ['modo'], properties: { modo: { type: 'string', enum: ['entrada', 'salida'] } } },
     },
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
   }, async (request) => {
     await cambiarModo(pool, request.body.modo);
     bus.emitir({ tipo: 'modo', datos: { modo: request.body.modo } });
@@ -151,7 +165,9 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
     });
   });
 
-  app.addHook('onClose', async () => {
+  // preClose corre antes de que el servidor deje de aceptar conexiones: si cerráramos
+  // las conexiones SSE en onClose, close() esperaría para siempre a los paneles abiertos.
+  app.addHook('preClose', async () => {
     for (const res of conexionesSse) res.end();
   });
 

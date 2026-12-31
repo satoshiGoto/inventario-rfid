@@ -15,7 +15,7 @@ beforeEach(async () => {
   await vaciar(pool);
   await reiniciarDemo(pool);
   bus = new BusEventos();
-  app = await construirApp({ pool, bus, config: { databaseUrl: '', apiKey: 'clave-test', port: 0 } });
+  app = await construirApp({ pool, bus, config: { databaseUrl: '', apiKey: 'clave-test', port: 0, trustProxy: 1 } });
 });
 afterEach(async () => { await app.close(); });
 afterAll(async () => { await pool.end(); });
@@ -132,4 +132,48 @@ test('/api/eventos envía eventos y libera la suscripción al cerrar', async () 
   expect(texto).toContain('data: {"modo":"salida"}');
   control.abort();
   await vi.waitFor(() => expect(bus.suscriptores).toBe(0));
+});
+
+test('detrás de un proxy, cada visitante tiene su propio cupo del simulador', async () => {
+  const pedir = (ip: string, i: number) => app.inject({
+    method: 'POST', url: '/api/simular', headers: { 'x-forwarded-for': ip }, payload: { uid: `CD${1000 + i}` },
+  });
+  for (let i = 0; i < 30; i++) expect((await pedir('9.9.9.9', i)).statusCode).toBe(200);
+  expect((await pedir('9.9.9.9', 30)).statusCode).toBe(429);
+  expect((await pedir('8.8.8.8', 31)).statusCode).toBe(200);
+});
+
+test('close() termina aunque haya un panel conectado por SSE', async () => {
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/eventos`;
+  const res = await fetch(url);
+  await vi.waitFor(() => expect(bus.suscriptores).toBe(1));
+  const cerro = await Promise.race([
+    app.close().then(() => true),
+    new Promise<boolean>((r) => setTimeout(() => r(false), 3000)),
+  ]);
+  expect(cerro).toBe(true);
+  await res.body?.cancel().catch(() => {});
+});
+
+test('POST /api/productos corta en el pedido 11 del minuto', async () => {
+  const codigos: number[] = [];
+  for (let i = 0; i < 11; i++) {
+    codigos.push((await app.inject({
+      method: 'POST', url: '/api/productos', payload: { nombre: `P${i}`, sku: `P-${i}`, uidEtiqueta: `EE${1000 + i}` },
+    })).statusCode);
+  }
+  expect(codigos.slice(0, 10).every((c) => c === 201)).toBe(true);
+  expect(codigos[10]).toBe(429);
+});
+
+test('no se pueden crear más de 50 productos en la demo', async () => {
+  for (let i = 0; i < 44; i++) {
+    await pool.query('insert into productos (nombre, sku, uid_etiqueta) values ($1, $2, $3)', [`X${i}`, `X-${i}`, `FF${1000 + i}`]);
+  }
+  const r = await app.inject({
+    method: 'POST', url: '/api/productos', payload: { nombre: 'Uno más', sku: 'MAS-1', uidEtiqueta: 'AA112233' },
+  });
+  expect(r.statusCode).toBe(409);
+  expect(r.json().error).toBe('La demo ya tiene 50 productos. Reiníciala para crear otros.');
 });
