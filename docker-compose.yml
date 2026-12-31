@@ -1,0 +1,14 @@
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17}
+    environment:
+      POSTGRES_USER: rfid
+      POSTGRES_PASSWORD: rfid
+      POSTGRES_DB: rfid
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - datos:/var/lib/postgresql/data
+volumes:
+  datos:

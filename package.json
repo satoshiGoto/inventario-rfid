@@ -1,0 +1,33 @@
+{
+  "name": "inventario-rfid",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Inventario RFID en tiempo real: ESP32 + RC522, Node.js/TypeScript, PostgreSQL",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:server": "tsx watch --env-file=.env src/server/index.ts",
+    "dev:panel": "vite build --watch",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "start": "node dist/server/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^6.0.2",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
