@@ -10,7 +10,7 @@
   "scripts": {
     "dev:server": "tsx watch --env-file=.env src/server/index.ts",
     "dev:panel": "vite build --watch",
-    "build": "vite build && tsc -p tsconfig.build.json",
+    "build": "vite build && tsc -p tsconfig.build.json && cp -R src/server/migraciones dist/server/",
     "start": "node dist/server/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

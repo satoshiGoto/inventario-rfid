@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inventario RFID en tiempo real | Satoshi Goto</title>
+    <meta name="description" content="Demo de inventario RFID: un ESP32 con lector RC522 envía lecturas a una API en Node.js y el stock se actualiza en tiempo real." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='7' y='4' width='18' height='24' rx='2' fill='%231b1f24'/%3E%3Cpath d='M2 10h5M2 16h5M2 22h5M25 10h5M25 16h5M25 22h5' stroke='%231f6b4e' stroke-width='2'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="barra">
+      <div class="envoltura barra-interior">
+        <div>
+          <h1>Inventario RFID</h1>
+          <p class="sub">Acerca un producto al lector y el stock se actualiza al instante.</p>
+        </div>
+        <p class="conexion" id="conexion" data-estado="conectando" role="status">Conectando…</p>
+      </div>
+    </header>
+
+    <main class="envoltura">
+      <section class="controles" aria-label="Lector">
+        <div class="modo">
+          <h2 id="modo-titulo">Modo del lector</h2>
+          <div class="botones-modo" role="group" aria-labelledby="modo-titulo">
+            <button type="button" data-modo="entrada" aria-pressed="true">Entrada</button>
+            <button type="button" data-modo="salida" aria-pressed="false">Salida</button>
+          </div>
+        </div>
+        <div class="simulador">
+          <h2>Simulador</h2>
+          <p class="ayuda">Sin hardware a mano: cada botón hace lo mismo que acercar esa etiqueta al lector.</p>
+          <div class="botones-sim" id="botones-sim"></div>
+          <p class="aviso-error" id="error-sim" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section class="etiqueta-nueva" id="etiqueta-nueva" hidden aria-labelledby="nueva-titulo">
+        <h2 id="nueva-titulo">Etiqueta nueva</h2>
+        <p>El lector vio la etiqueta <strong id="nueva-uid"></strong>, que no pertenece a ningún producto. Puedes asignarla a uno nuevo.</p>
+        <form id="form-nueva">
+          <label>Nombre <input name="nombre" required maxlength="60" autocomplete="off" /></label>
+          <label>SKU <input name="sku" required maxlength="30" autocomplete="off" /></label>
+          <div class="acciones">
+            <button type="submit" class="primario">Crear producto</button>
+            <button type="button" id="descartar-nueva">Descartar</button>
+          </div>
+          <p class="aviso-error" id="error-nueva" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <div class="columnas">
+        <section aria-labelledby="stock-titulo">
+          <h2 id="stock-titulo">Stock</h2>
+          <table class="stock">
+            <thead><tr><th scope="col">Producto</th><th scope="col">SKU</th><th scope="col" class="num">Stock</th></tr></thead>
+            <tbody id="tabla-stock"></tbody>
+          </table>
+        </section>
+
+        <section aria-labelledby="mov-titulo">
+          <h2 id="mov-titulo">Últimos movimientos</h2>
+          <ol class="feed" id="feed" aria-live="polite"></ol>
+          <p class="vacio" id="feed-vacio">Todavía no hay movimientos. Prueba el simulador.</p>
+        </section>
+      </div>
+
+      <footer class="pie">
+        <button type="button" id="reiniciar">Reiniciar demo</button>
+        <p>
+          Hecho por <a href="https://satoshigoto.vercel.app/proyectos/inventario-rfid/">Satoshi Goto</a>.
+          <a href="https://github.com/satoshiGoto/inventario-rfid">Código en GitHub</a>.
+        </p>
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
