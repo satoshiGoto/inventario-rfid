@@ -8,18 +8,151 @@ Hecho por [Satoshi Goto](https://satoshigoto.vercel.app), full stack developer e
 
 ## Cómo funciona
 
-```
-Etiqueta RFID → ESP32 + RC522 → POST /api/lecturas → Node.js (TypeScript) → PostgreSQL
-                                                          ↓
-                                       Panel web (actualización en tiempo real)
-Simulador del panel → POST /api/simular → mismo camino que el ESP32
-```
-
 1. En el panel eliges el modo del lector: **Entrada** o **Salida**.
 2. Acercas un producto al lector (o tocas su botón en el simulador).
 3. El stock sube o baja y el movimiento aparece en la lista de todos los paneles abiertos, sin recargar.
 4. Si la etiqueta no pertenece a ningún producto, el panel ofrece crear uno con ella.
 5. No se puede sacar un producto sin stock: queda registrado como intento fallido.
+
+## Arquitectura
+
+### Componentes y cómo se conectan
+
+```mermaid
+flowchart LR
+    subgraph Hardware["Hardware (en el local)"]
+        TAG["Etiqueta RFID<br/>13,56 MHz"]
+        RC["Lector RC522"]
+        ESP["ESP32<br/>firmware Arduino/C++"]
+        TAG -- "radio, ~3 cm" --> RC
+        RC -- "bus SPI" --> ESP
+    end
+
+    subgraph Navegador["Navegador del usuario"]
+        PANEL["Panel web<br/>Vite + TypeScript"]
+        SIM["Simulador<br/>(botones del panel)"]
+    end
+
+    subgraph Render["Render (servidor Node.js)"]
+        API["API Fastify<br/>rutas, validación, límites"]
+        PROC["Procesador de lecturas<br/>ventana 2 s + transacción"]
+        BUS["Bus de eventos<br/>en memoria"]
+        SSE["Ruta /api/eventos<br/>Server-Sent Events"]
+        API --> PROC
+        PROC --> BUS
+        BUS --> SSE
+    end
+
+    DB[("PostgreSQL<br/>Neon, São Paulo")]
+
+    ESP -- "WiFi + HTTPS<br/>POST /api/lecturas<br/>con X-API-Key" --> API
+    SIM -- "POST /api/simular<br/>sin clave, 30/min" --> API
+    PANEL -- "GET/POST/PUT<br/>productos, modo" --> API
+    PROC -- "SQL con TLS" --> DB
+    SSE -- "eventos en vivo" --> PANEL
+```
+
+El ESP32 y el simulador entran por puertas distintas (una con clave y otra con límite de uso), pero las dos llaman al **mismo procesador**: la lógica de stock existe en un solo lugar.
+
+### Recorrido de una lectura
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as ESP32 + RC522
+    participant A as API Fastify
+    participant V as Ventana 2 s
+    participant D as PostgreSQL
+    participant B as Bus de eventos
+    participant P as Paneles abiertos
+
+    E->>A: POST /api/lecturas {uid} + X-API-Key
+    A->>A: Valida la clave (timingSafeEqual) y el cuerpo
+    A->>V: ¿Esta etiqueta se leyó hace menos de 2 s?
+    alt Repetida
+        V-->>A: Sí
+        A-->>E: resultado "ignorada"
+    else Nueva lectura
+        A->>D: BEGIN
+        A->>D: Lee el modo del lector y busca el producto por UID
+        alt UID sin producto
+            A->>D: INSERT movimiento (etiqueta_nueva)
+        else Entrada
+            A->>D: UPDATE stock = stock + 1
+            A->>D: INSERT movimiento (ok)
+        else Salida
+            A->>D: UPDATE stock = stock - 1 WHERE stock > 0
+            A->>D: INSERT movimiento (ok o sin_stock)
+        end
+        A->>D: COMMIT
+        A->>B: emitir("lectura", resultado)
+        B->>P: event: lectura (SSE)
+        A-->>E: resultado: entrada / salida / sin_stock / etiqueta_nueva
+        E->>E: LED: 1 parpadeo si salió bien, 3 si no
+    end
+```
+
+### Modelo de datos
+
+```mermaid
+erDiagram
+    productos ||--o{ movimientos : "registra"
+    productos {
+        serial id PK
+        text nombre
+        text sku UK
+        text uid_etiqueta UK
+        integer stock "CHECK stock >= 0"
+        timestamptz creado_en
+    }
+    movimientos {
+        serial id PK
+        integer producto_id FK "null si la etiqueta es nueva"
+        text uid_etiqueta
+        text tipo "entrada | salida"
+        text resultado "ok | sin_stock | etiqueta_nueva"
+        text origen "lector | simulador"
+        timestamptz creado_en
+    }
+    lector {
+        integer id PK "siempre 1"
+        text modo "entrada | salida"
+    }
+```
+
+- `productos` guarda el stock actual. `movimientos` es el historial: cada lectura deja una fila, incluso las fallidas.
+- `lector` tiene una sola fila (la restricción `id = 1` lo garantiza) con el modo actual. Vive en la base y no en memoria, para que sobreviva a un reinicio del servidor.
+
+### Despliegue
+
+```mermaid
+flowchart LR
+    DEV["git push a main"] --> GH["GitHub<br/>satoshiGoto/inventario-rfid"]
+    GH -- "Blueprint render.yaml" --> BUILD["Render: npm ci + npm run build"]
+    BUILD --> RUN["Render: npm start<br/>migraciones + semilla + servidor"]
+    RUN -- "DATABASE_URL" --> NEON[("Neon PostgreSQL")]
+    USER["Visitante"] -- "HTTPS" --> CF["Cloudflare"] --> LB["Balanceador de Render"] --> PX["Proxy local"] --> RUN
+```
+
+Cada `git push` a `main` dispara un nuevo despliegue. Al arrancar, el servidor aplica las migraciones pendientes y, si la base está vacía, carga los productos de ejemplo. Entre el visitante y el servidor hay tres proxies; por eso `TRUST_PROXY=3`, para que el límite de uso se aplique por visitante y no a todos juntos.
+
+### Dónde está cada cosa
+
+| Archivo | Responsabilidad |
+|---|---|
+| `src/server/index.ts` | Punto de entrada: lee la configuración, migra, siembra, arranca y apaga ordenadamente. |
+| `src/server/config.ts` | Variables de entorno: `DATABASE_URL`, `API_KEY`, `PORT` y `TRUST_PROXY`. |
+| `src/server/db.ts` | Pool de conexiones, SSL (verificado fuera de localhost) y migraciones. |
+| `src/server/migraciones/*.sql` | Esquema de la base. Cada archivo se aplica una sola vez. |
+| `src/server/repositorio.ts` | Consultas SQL de productos, movimientos y modo. |
+| `src/server/lecturas.ts` | Regla de negocio: normaliza el UID y aplica la lectura dentro de una transacción. |
+| `src/server/ventana.ts` | Descarta la misma etiqueta si llega dos veces en menos de 2 s. |
+| `src/server/eventos.ts` | Bus de eventos que conecta la lógica con los paneles. |
+| `src/server/app.ts` | Rutas HTTP, validación, clave, límites de uso, SSE y archivos del panel. |
+| `src/server/semilla.ts` | Productos de ejemplo y reinicio de la demo. |
+| `panel/` | Interfaz web: inventario, movimientos, modo, simulador y alta de etiquetas. |
+| `firmware/inventario_rfid/` | Programa del ESP32: lee la etiqueta, la envía y hace parpadear el LED. |
+| `tests/` | 38 pruebas con Vitest contra un PostgreSQL real en Docker. |
 
 ## Correrlo en tu computadora
 
