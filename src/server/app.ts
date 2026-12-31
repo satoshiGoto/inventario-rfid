@@ -20,9 +20,18 @@ interface Dependencias {
   bus: BusEventos;
   procesador?: ReturnType<typeof crearProcesador>;
   rutaPanel?: string;
+  /** Tope de paneles conectados a la vez (por defecto 200). */
+  maxConexionesSse?: number;
 }
 
 const MAX_PRODUCTOS = 50;
+
+const MENSAJES_LIMITE: Record<string, string> = {
+  '/api/simular': 'Demasiadas lecturas seguidas. Espera un minuto.',
+  '/api/demo/reiniciar': 'Demasiados reinicios seguidos. Espera un minuto.',
+  '/api/productos': 'Demasiados productos creados seguidos. Espera un minuto.',
+  '/api/lector/modo': 'Demasiados cambios de modo seguidos. Espera un minuto.',
+};
 
 const cuerpoUid = {
   type: 'object',
@@ -51,12 +60,13 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
 
   await app.register(rateLimit, { global: false });
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof ErrorUidInvalido) return reply.code(400).send({ error: 'UID inválido' });
     if (error instanceof ErrorDuplicado) return reply.code(409).send({ error: error.message });
     const e = error as { statusCode?: number; validation?: unknown; message: string };
     if (e.statusCode === 429) {
-      return reply.code(429).send({ error: 'Demasiadas lecturas seguidas. Espera un minuto.' });
+      const mensaje = MENSAJES_LIMITE[request.routeOptions.url ?? ''] ?? 'Demasiados pedidos seguidos. Espera un minuto.';
+      return reply.code(429).send({ error: mensaje });
     }
     if (e.validation) return reply.code(400).send({ error: `Datos inválidos: ${e.message}` });
     app.log.error(error);
@@ -140,7 +150,12 @@ export async function construirApp(deps: Dependencias): Promise<FastifyInstance>
     return { ok: true };
   });
 
+  const maxConexionesSse = deps.maxConexionesSse ?? 200;
+
   app.get('/api/eventos', (request, reply) => {
+    if (conexionesSse.size >= maxConexionesSse) {
+      return reply.code(503).send({ error: 'Hay demasiados paneles abiertos. Prueba en un momento.' });
+    }
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {

@@ -177,3 +177,34 @@ test('no se pueden crear más de 50 productos en la demo', async () => {
   expect(r.statusCode).toBe(409);
   expect(r.json().error).toBe('La demo ya tiene 50 productos. Reiníciala para crear otros.');
 });
+
+test('el reinicio limitado avisa de reinicios, no de lecturas', async () => {
+  let r;
+  for (let i = 0; i < 6; i++) r = await app.inject({ method: 'POST', url: '/api/demo/reiniciar' });
+  expect(r!.statusCode).toBe(429);
+  expect(r!.json().error).toBe('Demasiados reinicios seguidos. Espera un minuto.');
+});
+
+test('el simulador limitado avisa de lecturas', async () => {
+  let r;
+  for (let i = 0; i < 31; i++) r = await app.inject({ method: 'POST', url: '/api/simular', payload: { uid: `BE${1000 + i}` } });
+  expect(r!.json().error).toBe('Demasiadas lecturas seguidas. Espera un minuto.');
+});
+
+test('con el tope de conexiones SSE lleno, una conexión nueva recibe 503', async () => {
+  await app.close();
+  app = await construirApp({
+    pool, bus, maxConexionesSse: 1,
+    config: { databaseUrl: '', apiKey: 'clave-test', port: 0, trustProxy: 1 },
+  });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/eventos`;
+  const control = new AbortController();
+  await fetch(url, { signal: control.signal });
+  await vi.waitFor(() => expect(bus.suscriptores).toBe(1));
+  const segunda = await fetch(url);
+  expect(segunda.status).toBe(503);
+  expect((await segunda.json()).error).toBe('Hay demasiados paneles abiertos. Prueba en un momento.');
+  control.abort();
+  await vi.waitFor(() => expect(bus.suscriptores).toBe(0));
+});

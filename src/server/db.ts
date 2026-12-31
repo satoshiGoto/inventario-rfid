@@ -5,10 +5,21 @@ import pg from 'pg';
 
 const carpetaMigraciones = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migraciones');
 
+const HOSTS_LOCALES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * En local, sin SSL. En la nube (Neon), SSL con el certificado verificado.
+ * Se quita "sslmode" de la URL para que no pise esta configuración.
+ */
+export function configurarConexion(url: string): { connectionString: string; ssl: false | { rejectUnauthorized: true } } {
+  const u = new URL(url);
+  if (HOSTS_LOCALES.has(u.hostname)) return { connectionString: url, ssl: false };
+  u.searchParams.delete('sslmode');
+  return { connectionString: u.toString(), ssl: { rejectUnauthorized: true } };
+}
+
 export function crearPool(url: string): pg.Pool {
-  // Neon y otros proveedores exigen SSL; en local no.
-  const ssl = /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false };
-  return new pg.Pool({ connectionString: url, ssl, max: 5 });
+  return new pg.Pool({ ...configurarConexion(url), max: 5 });
 }
 
 export async function migrar(pool: pg.Pool): Promise<void> {

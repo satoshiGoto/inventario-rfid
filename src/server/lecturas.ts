@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { aMovimiento, aProducto, buscarPorUid, obtenerModo } from './repositorio.js';
+import { VentanaLecturas } from './ventana.js';
 import type { Consulta, Movimiento, Origen, Producto, Resultado, ResultadoMovimiento, TipoMovimiento } from './tipos.js';
 
 export class ErrorUidInvalido extends Error {
@@ -76,15 +77,11 @@ export function crearProcesador(
   opciones: { ahora?: () => number; ventanaMs?: number } = {},
 ): (uid: string, origen: Origen) => Promise<ResultadoLectura> {
   const ahora = opciones.ahora ?? Date.now;
-  const ventanaMs = opciones.ventanaMs ?? 2000;
-  const ultimaLectura = new Map<string, number>();
+  const ventana = new VentanaLecturas(opciones.ventanaMs ?? 2000);
 
   return async (uidCrudo, origen) => {
     const uid = normalizarUid(uidCrudo);
-    const momento = ahora();
-    const anterior = ultimaLectura.get(uid);
-    if (anterior !== undefined && momento - anterior < ventanaMs) return IGNORADA;
-    ultimaLectura.set(uid, momento);
+    if (!ventana.aceptar(uid, ahora())) return IGNORADA;
 
     const cliente = await pool.connect();
     try {
@@ -94,7 +91,7 @@ export function crearProcesador(
       return resultado;
     } catch (error) {
       await cliente.query('rollback');
-      ultimaLectura.delete(uid); // una lectura que falló no debe bloquear el reintento
+      ventana.olvidar(uid); // una lectura que falló no debe bloquear el reintento
       throw error;
     } finally {
       cliente.release();
