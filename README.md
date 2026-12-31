@@ -30,7 +30,7 @@ npm install
 docker compose up -d db          # PostgreSQL en el puerto 5434
 cp .env.example .env
 npm run build && npm start       # http://localhost:3000
-npm test                         # 31 pruebas, sin hardware
+npm test                         # 38 pruebas, sin hardware
 ```
 
 Para desarrollar con recarga automática, abre dos terminales: `npm run dev:server` y `npm run dev:panel`.

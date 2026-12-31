@@ -36,15 +36,25 @@ void parpadear(int veces, int duracionMs) {
   }
 }
 
-void conectarWifi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+const unsigned long ESPERA_WIFI_MS = 15000;
+
+// Intenta conectar durante 15 s como máximo, para no quedar trabado si no hay red.
+// Devuelve true si hay conexión.
+bool conectarWifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
   Serial.printf("Conectando a %s", WIFI_SSID);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) {
+  unsigned long inicio = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - inicio < ESPERA_WIFI_MS) {
     delay(500);
     Serial.print(".");
   }
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("\nSin WiFi. Se reintenta en la próxima lectura.");
+    return false;
+  }
   Serial.printf("\nWiFi conectado. IP: %s\n", WiFi.localIP().toString().c_str());
+  return true;
 }
 
 // Arma el UID en hexadecimal, en mayúsculas y sin separadores: "04A1B2C3".
@@ -60,7 +70,7 @@ String leerUid() {
 
 // Envía el UID y devuelve el campo "resultado" de la respuesta, o "error".
 String enviarLectura(const String& uid) {
-  conectarWifi();
+  if (!conectarWifi()) return "error";
 
   WiFiClientSecure clienteSeguro;
   clienteSeguro.setInsecure();  // Demo: no valida el certificado del servidor.
@@ -86,11 +96,15 @@ String enviarLectura(const String& uid) {
     return "error";
   }
 
-  // La respuesta es JSON; basta con buscar el campo "resultado".
-  int inicio = cuerpo.indexOf("\"resultado\":\"");
-  if (inicio < 0) return "error";
-  inicio += 13;
-  return cuerpo.substring(inicio, cuerpo.indexOf('"', inicio));
+  // La respuesta es JSON; basta con encontrar el valor del campo "resultado".
+  // Tolera espacios después de los dos puntos.
+  int clave = cuerpo.indexOf("\"resultado\"");
+  if (clave < 0) return "error";
+  int dosPuntos = cuerpo.indexOf(':', clave);
+  int abre = dosPuntos < 0 ? -1 : cuerpo.indexOf('"', dosPuntos);
+  int cierra = abre < 0 ? -1 : cuerpo.indexOf('"', abre + 1);
+  if (cierra < 0) return "error";
+  return cuerpo.substring(abre + 1, cierra);
 }
 
 void setup() {
