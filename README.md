@@ -4,7 +4,7 @@ Un ESP32 con un lector RFID RC522 lee las etiquetas de los productos, y una API 
 
 Hecho por [Satoshi Goto](https://satoshigoto.vercel.app), full stack developer e ingeniero electrónico.
 
-**Demo en vivo:** se agrega al publicar en Render. La demo trae un simulador, así que se puede probar sin hardware.
+**Demo en vivo:** https://inventario-rfid-xese.onrender.com, con simulador incluido para probarla sin hardware. Si nadie la usó en los últimos 15 minutos, tarda unos 50 segundos en despertar.
 
 ## Cómo funciona
 
