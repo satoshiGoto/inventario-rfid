@@ -115,6 +115,8 @@ function renderSimulador() {
 }
 
 function mostrarEtiquetaNueva(uid: string) {
+  // Si el formulario ya muestra esta etiqueta, no se reinicia: se perdería lo que se escribió.
+  if (!panelNueva.hidden && formNueva.dataset.uid === uid) return;
   $('nueva-uid').textContent = uid;
   formNueva.dataset.uid = uid;
   formNueva.reset();
@@ -131,14 +133,26 @@ function agregarMovimiento(m: Movimiento) {
   renderFeed();
 }
 
-function aplicarLectura(r: ResultadoLectura) {
+// Último movimiento aplicado a cada producto: una respuesta que llega tarde
+// no puede pisar un stock más nuevo que ya llegó por tiempo real.
+const ultimoMovimiento = new Map<number, number>();
+
+function aplicarLectura(r: ResultadoLectura, desdeEstaPestana = false) {
   if (r.producto) {
-    productos.set(r.producto.id, r.producto);
-    renderStock();
-    resaltar(r.producto.id);
+    const id = r.producto.id;
+    const idMov = r.movimiento?.id ?? 0;
+    if (idMov > (ultimoMovimiento.get(id) ?? 0)) {
+      ultimoMovimiento.set(id, idMov);
+      productos.set(id, r.producto);
+      renderStock();
+      resaltar(id);
+    }
   }
   if (r.movimiento) agregarMovimiento(r.movimiento);
-  if (r.resultado === 'etiqueta_nueva' && r.movimiento) mostrarEtiquetaNueva(r.movimiento.uidEtiqueta);
+  // El formulario se abre solo para quien acercó la etiqueta (esta pestaña o el lector real),
+  // no en las pantallas de los demás visitantes de la demo.
+  const esPropia = desdeEstaPestana || r.movimiento?.origen === 'lector';
+  if (r.resultado === 'etiqueta_nueva' && r.movimiento && esPropia) mostrarEtiquetaNueva(r.movimiento.uidEtiqueta);
 }
 
 async function cargarTodo() {
@@ -146,6 +160,7 @@ async function cargarTodo() {
   try {
     const [lista, movs, m] = await Promise.all([api.obtenerProductos(), api.obtenerMovimientos(), api.obtenerModo()]);
     productos.clear();
+    ultimoMovimiento.clear();
     lista.forEach((p) => productos.set(p.id, p));
     movimientos = movs;
     modo = m.modo;
@@ -167,7 +182,7 @@ function uidAleatorio(): string {
 async function lecturaSimulada(uid: string) {
   try {
     mostrarError(errorSim, null);
-    aplicarLectura(await api.simular(uid)); // el evento SSE llega también; los duplicados se descartan
+    aplicarLectura(await api.simular(uid), true); // el evento SSE llega también; los duplicados se descartan
   } catch (error) {
     mostrarError(errorSim, (error as Error).message);
   }
@@ -177,9 +192,11 @@ async function lecturaSimulada(uid: string) {
 
 function conectarEventos() {
   const fuente = new EventSource('/api/eventos');
+  let conectadoAntes = false;
   fuente.addEventListener('open', () => {
     estadoConexion('en-vivo');
-    void cargarTodo(); // al reconectar puede haberse perdido algo
+    if (conectadoAntes) void cargarTodo(); // al reconectar puede haberse perdido algo
+    conectadoAntes = true;
   });
   fuente.addEventListener('error', () => estadoConexion('reconectando'));
   fuente.addEventListener('lectura', (e) => aplicarLectura(JSON.parse((e as MessageEvent).data)));
