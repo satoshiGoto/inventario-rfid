@@ -2,7 +2,7 @@ export interface Config {
   databaseUrl: string;
   apiKey: string;
   port: number;
-  /** Cantidad de proxies delante del servidor (Render: 1). 0 = ninguno. */
+  /** Cantidad de proxies delante del servidor (Render: 3). 0 = ninguno. */
   trustProxy: number;
 }
 
